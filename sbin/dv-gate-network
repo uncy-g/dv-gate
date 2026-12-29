@@ -25,12 +25,18 @@ main() {
         exit 0
     fi
 
-    if [[ "${NETWORK_FORWARDING:-false}" == "true" ]]; then
+CURRENT_FORWARDING="$(cat /proc/sys/net/ipv4/ip_forward)"
+
+if [[ "${NETWORK_FORWARDING:-false}" == "true" ]]; then
+    if [[ "${CURRENT_FORWARDING}" == "1" ]]; then
+        log_info "IPv4 forwarding is already enabled"
+    else
         log_info "Enabling IPv4 forwarding"
         echo 1 > /proc/sys/net/ipv4/ip_forward
-    else
-        log_info "IPv4 forwarding is not enabled by configuration"
     fi
+else
+    log_info "IPv4 forwarding is not enabled by configuration"
+fi
 
     log_info "DV-Gate network configuration applied"
 }
