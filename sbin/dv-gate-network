@@ -4,6 +4,7 @@ set -euo pipefail
 
 COMMON_LIB="/opt/dv/lib/common.sh"
 CONFIG="/opt/dv/dv-gate/etc/network.conf"
+SYSCTL_CONFIG="/etc/sysctl.d/90-dv-gate.conf"
 
 [[ -r "${COMMON_LIB}" ]] || {
     echo "[ERROR] dv-base shared library not found" >&2
@@ -17,7 +18,6 @@ main() {
 
     [[ -r "${CONFIG}" ]] || die "Network configuration not found: ${CONFIG}"
 
-    # Load DV-Gate network configuration
     source "${CONFIG}"
 
     if [[ "${NETWORK_ENABLED:-false}" != "true" ]]; then
@@ -25,18 +25,29 @@ main() {
         exit 0
     fi
 
-CURRENT_FORWARDING="$(cat /proc/sys/net/ipv4/ip_forward)"
+    if [[ "${NETWORK_FORWARDING:-false}" == "true" ]]; then
+        if [[ ! -f "${SYSCTL_CONFIG}" ]] ||
+           ! grep -qx 'net.ipv4.ip_forward = 1' "${SYSCTL_CONFIG}"; then
 
-if [[ "${NETWORK_FORWARDING:-false}" == "true" ]]; then
-    if [[ "${CURRENT_FORWARDING}" == "1" ]]; then
-        log_info "IPv4 forwarding is already enabled"
+            log_info "Installing persistent IPv4 forwarding configuration"
+
+            printf '%s\n' 'net.ipv4.ip_forward = 1' \
+                > "${SYSCTL_CONFIG}"
+
+            chmod 0644 "${SYSCTL_CONFIG}"
+        fi
+
+        CURRENT_FORWARDING="$(cat /proc/sys/net/ipv4/ip_forward)"
+
+        if [[ "${CURRENT_FORWARDING}" == "1" ]]; then
+            log_info "IPv4 forwarding is already enabled"
+        else
+            log_info "Enabling IPv4 forwarding"
+            echo 1 > /proc/sys/net/ipv4/ip_forward
+        fi
     else
-        log_info "Enabling IPv4 forwarding"
-        echo 1 > /proc/sys/net/ipv4/ip_forward
+        log_info "IPv4 forwarding is not enabled by configuration"
     fi
-else
-    log_info "IPv4 forwarding is not enabled by configuration"
-fi
 
     log_info "DV-Gate network configuration applied"
 }
