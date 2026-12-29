@@ -1,0 +1,5 @@
+# DV-Gate global configuration
+
+DV_GATE_ENABLED=true
+DV_GATE_ENVIRONMENT=
+DV_GATE_LOG_LEVEL=info

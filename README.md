@@ -1,8 +1,10 @@
 # DV-Gate
 
-DV-Gate is the network gateway and perimeter infrastructure component of the Da Vinci (DV) ecosystem.
+DV-Gate is the network gateway and perimeter infrastructure capability of the daVinci (DV) ecosystem.
 
 It provides controlled network access, service publishing and infrastructure management for DV deployments.
+
+DV-Gate is implemented by the `dv-gate` component, built upon the common `dv-base` foundation.
 
 ## Responsibilities
 
@@ -16,7 +18,7 @@ It provides controlled network access, service publishing and infrastructure man
 
 ## Architecture
 
-DV-Gate operates as an infrastructure component, separate from application and storage services.
+DV-Gate operates as an infrastructure capability, separate from application and storage services.
 
 It provides network services to other DV components, including:
 
@@ -27,33 +29,86 @@ It provides network services to other DV components, including:
 
 DV-Gate does not own or manage the application data held by these services.
 
+## Component Model
+
+DV-Gate is composed of:
+
+`DV-Gate = dv-base + dv-gate`
+
+`dv-base` provides the common operating environment, shared libraries and deployment conventions.
+
+`dv-gate` implements the DV-Gate capability.
+
+## Installation
+
+The `dv-gate` component requires `dv-base` to be installed first.
+
+The installation entry point is:
+
+`install.sh`
+
+The installer:
+
+- Validates the supported operating system.
+- Loads the shared DV library.
+- Establishes the DV-Gate installation directories.
+- Installs component software and configuration templates.
+- Initialises live configuration where it does not already exist.
+- Preserves existing deployment configuration during subsequent installations.
+
+## Installation Layout
+
+Source repository and build definitions:
+
+`/opt/dv/build/dv-gate/`
+
+Installed runtime:
+
+`/opt/dv/dv-gate/`
+
+Shared libraries:
+
+`/opt/dv/lib/`
+
+Operational state:
+
+`/var/opt/dv/dv-gate/`
+
+Logs:
+
+`/var/log/dv/dv-gate/`
+
 ## Repository Structure
 
 | Directory | Purpose |
 |---|---|
 | `bin/` | User-facing commands and utilities |
 | `sbin/` | Administrative scripts |
-| `lib/` | Shared script libraries |
+| `lib/` | DV-Gate-specific script libraries |
 | `etc/` | Configuration templates and defaults |
 | `docs/` | Technical documentation |
 
-## Deployment
+Common DV functionality is provided by `dv-base` through `/opt/dv/lib/common.sh`.
 
-Development source is maintained in `~/src/dv-gate`.
+## Configuration
 
-The intended installation location is:
+Sample configuration is maintained in the source repository.
 
-`/opt/dv/dv-gate`
+Live configuration is maintained in the installed component directory:
 
-Runtime state and configuration should be maintained separately from the source repository.
+`/opt/dv/dv-gate/etc/`
+
+The installer must not overwrite existing live configuration.
 
 ## Platform
 
-Initial target platform:
+Initial supported platform:
 
 - Debian GNU/Linux 13 (Trixie)
-- AWS EC2
+- x86_64 and other architectures supported by Debian, subject to component requirements.
+
+DV-Gate is intended for deployment on physical and virtual infrastructure.
 
 ## Status
 
-Initial development and deployment setup.
+Initial component installation framework established. Capability implementation remains under development.
