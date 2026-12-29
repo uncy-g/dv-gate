@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+COMMON_LIB="/opt/dv/lib/common.sh"
+CONFIG="/opt/dv/dv-gate/etc/network.conf"
+
+[[ -r "${COMMON_LIB}" ]] || {
+    echo "[ERROR] dv-base shared library not found" >&2
+    exit 1
+}
+
+source "${COMMON_LIB}"
+
+main() {
+    require_root
+
+    [[ -r "${CONFIG}" ]] || die "Network configuration not found: ${CONFIG}"
+
+    # Load DV-Gate network configuration
+    source "${CONFIG}"
+
+    if [[ "${NETWORK_ENABLED:-false}" != "true" ]]; then
+        log_info "DV-Gate network management is disabled"
+        exit 0
+    fi
+
+    if [[ "${NETWORK_FORWARDING:-false}" == "true" ]]; then
+        log_info "Enabling IPv4 forwarding"
+        echo 1 > /proc/sys/net/ipv4/ip_forward
+    else
+        log_info "IPv4 forwarding is not enabled by configuration"
+    fi
+
+    log_info "DV-Gate network configuration applied"
+}
+
+main "$@"
