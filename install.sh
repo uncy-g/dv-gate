@@ -79,6 +79,19 @@ initialise_config() {
     chmod 0644 "${DNS_HOSTS}"
 }
 
+install_systemd() {
+    log_info "Installing DV-Gate systemd services"
+
+    install -o root -g root -m 0644 \
+        "${SOURCE_DIR}/systemd/dv-gate-network.service" \
+        /etc/systemd/system/dv-gate-network.service
+
+    systemctl daemon-reload
+    systemctl enable --now dv-gate-network.service
+
+    log_info "DV-Gate network service enabled"
+}
+
 install_dnsmasq() {
     apt-get update
 
@@ -155,6 +168,8 @@ main() {
     install_files
     initialise_config
 
+    install_systemd
+    
     install_dnsmasq
     configure_dnsmasq
 

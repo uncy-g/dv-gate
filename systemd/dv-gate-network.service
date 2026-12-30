@@ -1,0 +1,13 @@
+[Unit]
+Description=DV-Gate Network Configuration
+After=local-fs.target
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/dv/dv-gate/sbin/dv-gate-network
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
