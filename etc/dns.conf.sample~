@@ -1,8 +1,0 @@
-# DV-Gate DNS configuration
-
-DNS_ENABLED=true
-DNS_INTERFACE=ens5
-DNS_UPSTREAM=10.1.0.2
-DNS_CACHE_SIZE=1000
-DNS_DOMAIN=local.enmesh.network
-DNS_DHCP_ENABLED=false
