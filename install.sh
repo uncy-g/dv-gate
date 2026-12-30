@@ -68,6 +68,9 @@ initialise_config() {
             install -o root -g root -m 0640 \
                 "${sample}" "${destination}"
 
+	    chown root:root "${DNS_HOSTS}"
+	    chmod 0644 "${DNS_HOSTS}"
+
             log_info "Created configuration: ${destination}"
         else
             log_info "Preserving configuration: ${destination}"
