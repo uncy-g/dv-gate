@@ -1,0 +1,4 @@
+# DV-Gate DNS configuration
+
+DNS_ENABLED=true
+DNS_DHCP_ENABLED=false

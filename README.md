@@ -16,6 +16,17 @@ DV-Gate is implemented by the `dv-gate` component, built upon the common `dv-bas
 - **Bastion:** Controlled administrative access to infrastructure.
 - **Network connectivity:** Integration with private overlay networks such as Tailscale.
 
+### DHCP
+
+DHCP server functionality is not included in the DV-Gate component.
+
+The initial AWS deployment relies on AWS VPC DHCP services and
+Netplan/systemd-networkd for network configuration.
+
+DHCP server functionality is intended to be provided by a separate
+optional component, `dv-dhcp`, for deployments that require it.
+
+
 ## Architecture
 
 DV-Gate operates as an infrastructure capability, separate from application and storage services.
@@ -38,6 +49,10 @@ DV-Gate is composed of:
 `dv-base` provides the common operating environment, shared libraries and deployment conventions.
 
 `dv-gate` implements the DV-Gate capability.
+
+Optional DHCP capability:
+
+DV-Gate = dv-base + dv-gate [+ dv-dhcp]
 
 ## Installation
 

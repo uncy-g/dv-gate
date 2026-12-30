@@ -1,0 +1,26 @@
+# DV-Gate dnsmasq configuration
+
+domain-needed
+bogus-priv
+no-resolv
+
+# AWS VPC-provided DNS resolver.
+# Replace with the appropriate upstream resolver for other deployments.
+server=10.1.0.2
+
+cache-size=1000
+
+# Listen on the DV-Gate private interface.
+# Avoids conflict with systemd-resolved on loopback.
+interface=ens5
+except-interface=lo
+bind-dynamic
+
+# DHCP is provided by AWS VPC infrastructure.
+# Do not provide DHCP services on the DV-Gate interface.
+no-dhcp-interface=ens5
+
+addn-hosts=/opt/dv/dv-gate/etc/hosts
+
+domain=local.enmesh.network
+local=/local.enmesh.network/

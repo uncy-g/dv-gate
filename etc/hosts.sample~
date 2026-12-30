@@ -1,0 +1,4 @@
+# DV-Gate managed DNS hosts
+# Format: IP-address hostname [aliases...]
+
+10.1.8.197 dv-gate.local.enmesh.network

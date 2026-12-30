@@ -1,10 +1,10 @@
+
 #!/usr/bin/env bash
 
 set -euo pipefail
 
 SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
-# Load shared DV functions
 COMMON_LIB="/opt/dv/lib/common.sh"
 
 [[ -r "${COMMON_LIB}" ]] || {
@@ -17,6 +17,11 @@ source "${COMMON_LIB}"
 DV_GATE="${DV_ROOT}/dv-gate"
 DV_GATE_STATE="${DV_STATE}/dv-gate"
 DV_GATE_LOG="${DV_LOG}/dv-gate"
+
+DNS_CONFIG="${DV_GATE}/etc/dns.conf"
+DNSMASQ_CONFIG="${DV_GATE}/etc/dnsmasq.conf"
+DNS_HOSTS="${DV_GATE}/etc/hosts"
+DNSMASQ_INCLUDE="/etc/dnsmasq.d/dv-gate.conf"
 
 install_directories() {
     log_info "Creating DV-Gate directories"
@@ -52,9 +57,7 @@ install_files() {
 }
 
 initialise_config() {
-    local sample
-    local filename
-    local destination
+    local sample filename destination
 
     for sample in "${DV_GATE}/etc/"*.sample; do
         [[ -f "${sample}" ]] || continue
@@ -73,6 +76,62 @@ initialise_config() {
     done
 }
 
+install_dnsmasq() {
+    if ! command -v dnsmasq >/dev/null 2>&1; then
+        log_info "Installing dnsmasq"
+
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y dnsmasq
+    else
+        log_info "dnsmasq is already installed"
+    fi
+
+    # Configure before starting the service.
+    systemctl stop dnsmasq 2>/dev/null || true
+}
+
+configure_dnsmasq() {
+    local DNS_ENABLED DNS_DHCP_ENABLED
+
+    source "${DNS_CONFIG}"
+
+    if [[ "${DNS_ENABLED:-false}" != "true" ]]; then
+        log_info "DV-Gate DNS is disabled"
+
+        rm -f "${DNSMASQ_INCLUDE}"
+        systemctl disable --now dnsmasq 2>/dev/null || true
+        return
+    fi
+
+    [[ "${DNS_DHCP_ENABLED:-false}" == "false" ]] ||
+        die "DHCP is not supported by the current DV-Gate DNS implementation"
+
+    [[ -f "${DNSMASQ_CONFIG}" ]] ||
+        die "dnsmasq configuration not found: ${DNSMASQ_CONFIG}"
+
+    [[ -f "${DNS_HOSTS}" ]] ||
+        die "DNS hosts file not found: ${DNS_HOSTS}"
+
+    install -d -o root -g root -m 0755 /etc/dnsmasq.d
+
+    log_info "Installing dnsmasq configuration reference"
+
+    cat > "${DNSMASQ_INCLUDE}" <<EOF
+# DV-Gate dnsmasq configuration reference
+conf-file=${DNSMASQ_CONFIG}
+EOF
+
+    chown root:root "${DNSMASQ_INCLUDE}"
+    chmod 0644 "${DNSMASQ_INCLUDE}"
+
+    log_info "Validating dnsmasq configuration"
+    dnsmasq --test
+
+    systemctl enable --now dnsmasq
+
+    log_info "DV-Gate DNS service enabled"
+}
+
 main() {
     require_root
     require_debian
@@ -82,6 +141,9 @@ main() {
     install_directories
     install_files
     initialise_config
+
+    install_dnsmasq
+    configure_dnsmasq
 
     log_info "DV-Gate installation completed"
 }
