@@ -1,8 +1,6 @@
 [Unit]
 Description=DV-Gate Network Configuration
 After=local-fs.target
-Before=network-pre.target
-Wants=network-pre.target
 
 [Service]
 Type=oneshot
