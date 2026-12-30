@@ -79,10 +79,11 @@ initialise_config() {
 }
 
 install_dnsmasq() {
+    apt-get update
+
     if ! command -v dnsmasq >/dev/null 2>&1; then
         log_info "Installing dnsmasq"
 
-        apt-get update
         DEBIAN_FRONTEND=noninteractive apt-get install -y dnsmasq
     else
         log_info "dnsmasq is already installed"
@@ -90,6 +91,15 @@ install_dnsmasq() {
 
     # Configure before starting the service.
     systemctl stop dnsmasq 2>/dev/null || true
+
+    if ! command -v dig >/dev/null 2>&1; then
+        log_info "Installing dig"
+
+        DEBIAN_FRONTEND=noninteractive apt-get install -y dig
+    else
+        log_info "dig is already installed"
+    fi
+
 }
 
 configure_dnsmasq() {
