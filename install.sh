@@ -95,7 +95,7 @@ install_dnsmasq() {
     if ! command -v dig >/dev/null 2>&1; then
         log_info "Installing dig"
 
-        DEBIAN_FRONTEND=noninteractive apt-get install -y dig
+        DEBIAN_FRONTEND=noninteractive apt-get install -y dnsutils
     else
         log_info "dig is already installed"
     fi
