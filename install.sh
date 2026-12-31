@@ -93,7 +93,6 @@ install_systemd() {
 }
 
 install_dnsmasq() {
-    apt-get update
 
     if ! command -v dnsmasq >/dev/null 2>&1; then
         log_info "Installing dnsmasq"
@@ -158,6 +157,15 @@ EOF
     log_info "DV-Gate DNS service enabled"
 }
 
+install_nftables() {
+    if ! command -v nft >/dev/null 2>&1; then
+        log_info "Installing nftables"
+        DEBIAN_FRONTEND=noninteractive apt-get install -y nftables
+    else
+        log_info "nftables is already installed"
+    fi
+}
+
 main() {
     require_root
     require_debian
@@ -167,6 +175,10 @@ main() {
     install_directories
     install_files
     initialise_config
+
+    update_package_index()
+
+    install_nftables
 
     install_systemd
     
