@@ -13,11 +13,89 @@ SYSCTL_CONFIG="/etc/sysctl.d/90-dv-gate.conf"
 
 source "${COMMON_LIB}"
 
+configure_nat() {
+    require_command nft
+
+    if [[ "${NETWORK_NAT:-false}" != "true" ]]; then
+	log_info "Network address translation is disabled"
+	nft delete table ip dv_gate 2>/dev/null || true
+	return 0
+    fi
+
+
+    local external="${NETWORK_EXTERNAL_INTERFACE:-}"
+    local internal
+    local other
+
+    [[ -n "${external}" ]] ||
+        die "External interface is not configured"
+
+    [[ "${#NETWORK_INTERNAL_INTERFACES[@]}" -gt 0 ]] ||
+        die "No internal interfaces configured"
+
+    [[ -d "/sys/class/net/${external}" ]] ||
+        die "External interface does not exist: ${external}"
+
+    for internal in "${NETWORK_INTERNAL_INTERFACES[@]}"; do
+        [[ -d "/sys/class/net/${internal}" ]] ||
+            die "Internal interface does not exist: ${internal}"
+
+        [[ "${internal}" != "${external}" ]] ||
+            die "External interface cannot also be an internal interface: ${internal}"
+    done
+
+    log_info "Configuring NAT and forwarding"
+    log_info "External interface: ${external}"
+    log_info "Internal interfaces: ${NETWORK_INTERNAL_INTERFACES[*]}"
+
+    # Remove the previous DV-Gate ruleset, if present.
+    nft delete table ip dv_gate 2>/dev/null || true
+
+    # Create a dedicated DV-Gate ruleset.
+    nft add table ip dv_gate
+
+    nft add chain ip dv_gate forward \
+        '{ type filter hook forward priority filter; policy drop; }'
+
+    nft add chain ip dv_gate postrouting \
+        '{ type nat hook postrouting priority srcnat; policy accept; }'
+
+    # Permit established and related traffic, including return traffic.
+    nft add rule ip dv_gate forward \
+        ct state established,related accept
+
+    for internal in "${NETWORK_INTERNAL_INTERFACES[@]}"; do
+
+        log_info "Configuring forwarding from ${internal}"
+
+        # Permit outbound traffic to the external network.
+        nft add rule ip dv_gate forward \
+            iifname "${internal}" oifname "${external}" \
+            ct state new accept
+
+        # Permit routing between internal interfaces.
+        for other in "${NETWORK_INTERNAL_INTERFACES[@]}"; do
+            if [[ "${internal}" != "${other}" ]]; then
+                nft add rule ip dv_gate forward \
+                    iifname "${internal}" oifname "${other}" accept
+            fi
+        done
+
+        # Masquerade outbound traffic through the external interface.
+        nft add rule ip dv_gate postrouting \
+            iifname "${internal}" oifname "${external}" masquerade
+    done
+
+    log_info "NAT and forwarding configuration applied"
+}
+
 main() {
     require_root
 
     [[ -r "${CONFIG}" ]] || die "Network configuration not found: ${CONFIG}"
 
+
+    NETWORK_INTERNAL_INTERFACES=()
     source "${CONFIG}"
 
     if [[ "${NETWORK_ENABLED:-false}" != "true" ]]; then
@@ -48,6 +126,13 @@ main() {
     else
         log_info "IPv4 forwarding is not enabled by configuration"
     fi
+
+    if [[ "${NETWORK_NAT:-false}" == "true" &&
+	      "${NETWORK_FORWARDING:-false}" != "true" ]]; then
+	die "NAT requires IPv4 forwarding to be enabled"
+    fi
+
+    configure_nat
 
     log_info "DV-Gate network configuration applied"
 }
