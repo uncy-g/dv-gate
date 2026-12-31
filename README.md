@@ -141,6 +141,16 @@ not persisted through `sysctl.d`.
 Restarting or reloading `nftables.service` can flush the DV-Gate ruleset.
 Restart `dv-gate-network` afterwards.
 
+### Checking an installation
+
+After installing, changing `network.conf` or rebooting, run:
+
+`sudo /opt/dv/dv-gate/sbin/dv-gate-check`
+
+It compares the running system with the configuration without changing
+anything, and exits non-zero if a check fails. It does not test traffic through
+the gateway, so also test connectivity from an internal machine.
+
 ### AWS
 
 The EC2 source/destination check must be disabled on the DV-Gate instance (or

@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+
+# Read-only check that the running system matches the DV-Gate configuration.
+# Exits non-zero if any check fails.
+
+# Checks continue after a failure, so errexit is not set.
+set -uo pipefail
+
+COMMON_LIB="/opt/dv/lib/common.sh"
+NETWORK_CONFIG="/opt/dv/dv-gate/etc/network.conf"
+DNS_CONFIG="/opt/dv/dv-gate/etc/dns.conf"
+DNSMASQ_CONFIG="/opt/dv/dv-gate/etc/dnsmasq.conf"
+IP_FORWARD="/proc/sys/net/ipv4/ip_forward"
+LEGACY_SYSCTL_CONFIG="/etc/sysctl.d/90-dv-gate.conf"
+DNS_TEST_NAME="${DNS_TEST_NAME:-example.com}"
+
+[[ -r "${COMMON_LIB}" ]] || {
+    echo "[ERROR] dv-base shared library not found" >&2
+    exit 1
+}
+
+source "${COMMON_LIB}"
+
+FAILURES=0
+
+pass() {
+    echo "[PASS] $*"
+}
+
+fail() {
+    echo "[FAIL] $*"
+    FAILURES=$((FAILURES + 1))
+}
+
+# check DESCRIPTION COMMAND [ARGS...]
+check() {
+    local description="$1"
+    shift
+
+    if "$@" >/dev/null 2>&1; then
+        pass "${description}"
+    else
+        fail "${description}"
+    fi
+}
+
+contains() {
+    grep -qF -- "$2" <<< "$1"
+}
+
+check_service() {
+    check "dv-gate-network is enabled" systemctl is-enabled dv-gate-network.service
+    check "dv-gate-network is active" systemctl is-active dv-gate-network.service
+    check "Legacy forwarding configuration is absent" test ! -e "${LEGACY_SYSCTL_CONFIG}"
+}
+
+check_ruleset() {
+    local external="${NETWORK_EXTERNAL_INTERFACE:-}"
+    local count="${#NETWORK_INTERNAL_INTERFACES[@]}"
+    local ruleset internal other accepts masquerades expected_masquerades=0
+
+    if [[ -z "${external}" || "${count}" -eq 0 ]]; then
+        fail "External and internal interfaces are configured"
+        return
+    fi
+
+    for internal in "${external}" "${NETWORK_INTERNAL_INTERFACES[@]}"; do
+        check "Interface exists: ${internal}" test -d "/sys/class/net/${internal}"
+    done
+
+    if ! ruleset="$(nft list table ip dv_gate 2>/dev/null)"; then
+        fail "DV-Gate ruleset is loaded"
+        return
+    fi
+    pass "DV-Gate ruleset is loaded"
+
+    check "Forward chain drops by default" \
+        contains "${ruleset}" "hook forward priority filter; policy drop;"
+    check "Return traffic is accepted" \
+        contains "${ruleset}" "ct state established,related accept"
+
+    for internal in "${NETWORK_INTERNAL_INTERFACES[@]}"; do
+        check "Forwarding rule: ${internal} to ${external}" contains "${ruleset}" \
+            "iifname \"${internal}\" oifname \"${external}\" ct state new accept"
+
+        for other in "${NETWORK_INTERNAL_INTERFACES[@]}"; do
+            [[ "${internal}" != "${other}" ]] || continue
+            check "Forwarding rule: ${internal} to ${other}" contains "${ruleset}" \
+                "iifname \"${internal}\" oifname \"${other}\" accept"
+        done
+
+        if [[ "${NETWORK_NAT:-false}" == "true" ]]; then
+            check "Masquerade rule: ${internal} to ${external}" contains "${ruleset}" \
+                "iifname \"${internal}\" oifname \"${external}\" masquerade"
+        fi
+    done
+
+    # Detect rules left over from a different configuration.
+    [[ "${NETWORK_NAT:-false}" != "true" ]] || expected_masquerades="${count}"
+    accepts="$(grep -cE ' accept$' <<< "${ruleset}")"
+    masquerades="$(grep -cE ' masquerade$' <<< "${ruleset}")"
+
+    # One return traffic rule, plus one per internal interface for each
+    # possible destination: the external and every other internal interface.
+    check "No unexpected accept rules" test "${accepts}" -eq "$((1 + count * count))"
+    check "No unexpected masquerade rules" test "${masquerades}" -eq "${expected_masquerades}"
+}
+
+check_network() {
+    local forwarding
+    forwarding="$(cat "${IP_FORWARD}")"
+
+    if [[ "${NETWORK_ENABLED:-false}" == "true" &&
+          "${NETWORK_FORWARDING:-false}" == "true" ]]; then
+        check "IPv4 forwarding is enabled" test "${forwarding}" = "1"
+        check_ruleset
+        return
+    fi
+
+    log_info "DV-Gate forwarding is disabled by configuration"
+
+    if nft list table ip dv_gate >/dev/null 2>&1; then
+        fail "DV-Gate ruleset is absent"
+    else
+        pass "DV-Gate ruleset is absent"
+    fi
+
+    [[ "${forwarding}" == "0" ]] ||
+        log_warn "IPv4 forwarding is enabled outside DV-Gate"
+}
+
+check_dns() {
+    local interface address answer
+
+    if [[ "${DNS_ENABLED:-false}" != "true" ]]; then
+        log_info "DV-Gate DNS is disabled by configuration"
+        return
+    fi
+
+    check "dnsmasq is enabled" systemctl is-enabled dnsmasq.service
+    check "dnsmasq is active" systemctl is-active dnsmasq.service
+
+    while read -r interface; do
+        address="$(ip -4 -o addr show dev "${interface}" 2>/dev/null |
+            awk 'NR == 1 { sub("/.*", "", $4); print $4 }')"
+
+        if [[ -z "${address}" ]]; then
+            fail "DNS interface has an IPv4 address: ${interface}"
+            continue
+        fi
+
+        answer="$(dig +short +time=2 +tries=2 "@${address}" "${DNS_TEST_NAME}" A 2>/dev/null |
+            grep -E '^[0-9]+(\.[0-9]+){3}$')"
+        check "DNS resolves ${DNS_TEST_NAME} on ${interface} (${address})" test -n "${answer}"
+    done < <(sed -n 's/^interface=//p' "${DNSMASQ_CONFIG}")
+}
+
+main() {
+    local command
+
+    require_root
+
+    for command in nft systemctl ip dig; do
+        require_command "${command}"
+    done
+
+    [[ -r "${NETWORK_CONFIG}" ]] || die "Network configuration not found: ${NETWORK_CONFIG}"
+    [[ -r "${DNS_CONFIG}" ]] || die "DNS configuration not found: ${DNS_CONFIG}"
+    [[ -r "${DNSMASQ_CONFIG}" ]] || die "dnsmasq configuration not found: ${DNSMASQ_CONFIG}"
+
+    NETWORK_INTERNAL_INTERFACES=()
+    source "${NETWORK_CONFIG}" || die "Cannot load ${NETWORK_CONFIG}"
+    source "${DNS_CONFIG}" || die "Cannot load ${DNS_CONFIG}"
+
+    check_service
+    check_network
+    check_dns
+
+    if [[ "${FAILURES}" -gt 0 ]]; then
+        log_error "${FAILURES} check(s) failed"
+        exit 1
+    fi
+
+    log_info "All checks passed"
+}
+
+main "$@"
