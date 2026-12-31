@@ -176,7 +176,7 @@ main() {
     install_files
     initialise_config
 
-    update_package_index()
+    update_package_index
 
     install_nftables
 
