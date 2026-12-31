@@ -4,7 +4,15 @@ set -euo pipefail
 
 COMMON_LIB="/opt/dv/lib/common.sh"
 CONFIG="/opt/dv/dv-gate/etc/network.conf"
-SYSCTL_CONFIG="/etc/sysctl.d/90-dv-gate.conf"
+IP_FORWARD="/proc/sys/net/ipv4/ip_forward"
+
+# Records that DV-Gate enabled forwarding since boot, so that disabling
+# DV-Gate never changes forwarding enabled by something else.
+FORWARDING_MARKER="/run/dv-gate-forwarding"
+
+# Written by earlier versions. It enabled forwarding at boot before the
+# filter was loaded, so it is now removed.
+LEGACY_SYSCTL_CONFIG="/etc/sysctl.d/90-dv-gate.conf"
 
 [[ -r "${COMMON_LIB}" ]] || {
     echo "[ERROR] dv-base shared library not found" >&2
@@ -13,19 +21,48 @@ SYSCTL_CONFIG="/etc/sysctl.d/90-dv-gate.conf"
 
 source "${COMMON_LIB}"
 
-configure_nat() {
-    require_command nft
+ruleset_loaded() {
+    nft list table ip dv_gate >/dev/null 2>&1
+}
 
-    if [[ "${NETWORK_NAT:-false}" != "true" ]]; then
-	log_info "Network address translation is disabled"
-	nft delete table ip dv_gate 2>/dev/null || true
-	return 0
+remove_legacy_sysctl() {
+    [[ -f "${LEGACY_SYSCTL_CONFIG}" ]] || return 0
+
+    log_info "Removing persistent IPv4 forwarding configuration"
+    touch "${FORWARDING_MARKER}"
+
+    # Do not leave forwarding enabled without a filter if a later step fails.
+    ruleset_loaded || echo 0 > "${IP_FORWARD}"
+
+    rm -f "${LEGACY_SYSCTL_CONFIG}"
+}
+
+disable_forwarding() {
+    # Stop forwarding before removing the filter.
+    if [[ -e "${FORWARDING_MARKER}" ]]; then
+        log_info "Disabling IPv4 forwarding"
+        echo 0 > "${IP_FORWARD}"
+        rm -f "${FORWARDING_MARKER}"
     fi
 
+    if ruleset_loaded; then
+        log_info "Removing DV-Gate ruleset"
+        nft delete table ip dv_gate
+    fi
+}
 
+validate_interface() {
+    [[ "$1" =~ ^[A-Za-z0-9_.-]{1,15}$ ]] ||
+        die "Invalid interface name: $1"
+
+    # Rules match by name, so they take effect if the interface appears later.
+    [[ -d "/sys/class/net/$1" ]] ||
+        log_warn "Interface does not currently exist: $1"
+}
+
+validate_interfaces() {
     local external="${NETWORK_EXTERNAL_INTERFACE:-}"
     local internal
-    local other
 
     [[ -n "${external}" ]] ||
         die "External interface is not configured"
@@ -33,106 +70,112 @@ configure_nat() {
     [[ "${#NETWORK_INTERNAL_INTERFACES[@]}" -gt 0 ]] ||
         die "No internal interfaces configured"
 
-    [[ -d "/sys/class/net/${external}" ]] ||
-        die "External interface does not exist: ${external}"
+    validate_interface "${external}"
 
     for internal in "${NETWORK_INTERNAL_INTERFACES[@]}"; do
-        [[ -d "/sys/class/net/${internal}" ]] ||
-            die "Internal interface does not exist: ${internal}"
+        validate_interface "${internal}"
 
         [[ "${internal}" != "${external}" ]] ||
             die "External interface cannot also be an internal interface: ${internal}"
     done
+}
 
-    log_info "Configuring NAT and forwarding"
-    log_info "External interface: ${external}"
-    log_info "Internal interfaces: ${NETWORK_INTERNAL_INTERFACES[*]}"
+generate_ruleset() {
+    local external="${NETWORK_EXTERNAL_INTERFACE}"
+    local internal
+    local other
 
-    # Remove the previous DV-Gate ruleset, if present.
-    nft delete table ip dv_gate 2>/dev/null || true
+    # Declaring the table first allows the delete to succeed on first run.
+    cat <<RULES
+table ip dv_gate
+delete table ip dv_gate
 
-    # Create a dedicated DV-Gate ruleset.
-    nft add table ip dv_gate
+table ip dv_gate {
+    chain forward {
+        type filter hook forward priority filter; policy drop;
 
-    nft add chain ip dv_gate forward \
-        '{ type filter hook forward priority filter; policy drop; }'
-
-    nft add chain ip dv_gate postrouting \
-        '{ type nat hook postrouting priority srcnat; policy accept; }'
-
-    # Permit established and related traffic, including return traffic.
-    nft add rule ip dv_gate forward \
+        # Established and related traffic, including return traffic.
         ct state established,related accept
+RULES
 
     for internal in "${NETWORK_INTERNAL_INTERFACES[@]}"; do
+        # Outbound traffic to the external network.
+        echo "        iifname \"${internal}\" oifname \"${external}\" ct state new accept"
 
-        log_info "Configuring forwarding from ${internal}"
-
-        # Permit outbound traffic to the external network.
-        nft add rule ip dv_gate forward \
-            iifname "${internal}" oifname "${external}" \
-            ct state new accept
-
-        # Permit routing between internal interfaces.
+        # Routing between internal interfaces.
         for other in "${NETWORK_INTERNAL_INTERFACES[@]}"; do
             if [[ "${internal}" != "${other}" ]]; then
-                nft add rule ip dv_gate forward \
-                    iifname "${internal}" oifname "${other}" accept
+                echo "        iifname \"${internal}\" oifname \"${other}\" accept"
             fi
         done
-
-        # Masquerade outbound traffic through the external interface.
-        nft add rule ip dv_gate postrouting \
-            iifname "${internal}" oifname "${external}" masquerade
     done
 
-    log_info "NAT and forwarding configuration applied"
+    echo "    }"
+
+    if [[ "${NETWORK_NAT:-false}" == "true" ]]; then
+        cat <<RULES
+
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+
+RULES
+        for internal in "${NETWORK_INTERNAL_INTERFACES[@]}"; do
+            echo "        iifname \"${internal}\" oifname \"${external}\" masquerade"
+        done
+
+        echo "    }"
+    fi
+
+    echo "}"
+}
+
+enable_forwarding() {
+    local ruleset
+
+    validate_interfaces
+
+    log_info "External interface: ${NETWORK_EXTERNAL_INTERFACE}"
+    log_info "Internal interfaces: ${NETWORK_INTERNAL_INTERFACES[*]}"
+    log_info "Network address translation: ${NETWORK_NAT:-false}"
+
+    # Applied as one transaction: on failure the previous ruleset remains.
+    ruleset="$(generate_ruleset)"
+    nft -f - <<< "${ruleset}" ||
+        die "Failed to apply DV-Gate ruleset"
+
+    # Only forward once the filter is in place.
+    touch "${FORWARDING_MARKER}"
+    echo 1 > "${IP_FORWARD}"
+
+    log_info "Forwarding configuration applied"
 }
 
 main() {
     require_root
+    require_command nft
 
     [[ -r "${CONFIG}" ]] || die "Network configuration not found: ${CONFIG}"
-
 
     NETWORK_INTERNAL_INTERFACES=()
     source "${CONFIG}"
 
+    remove_legacy_sysctl
+
     if [[ "${NETWORK_ENABLED:-false}" != "true" ]]; then
         log_info "DV-Gate network management is disabled"
+        disable_forwarding
         exit 0
     fi
 
     if [[ "${NETWORK_FORWARDING:-false}" == "true" ]]; then
-        if [[ ! -f "${SYSCTL_CONFIG}" ]] ||
-           ! grep -qx 'net.ipv4.ip_forward = 1' "${SYSCTL_CONFIG}"; then
-
-            log_info "Installing persistent IPv4 forwarding configuration"
-
-            printf '%s\n' 'net.ipv4.ip_forward = 1' \
-                > "${SYSCTL_CONFIG}"
-
-            chmod 0644 "${SYSCTL_CONFIG}"
-        fi
-
-        CURRENT_FORWARDING="$(cat /proc/sys/net/ipv4/ip_forward)"
-
-        if [[ "${CURRENT_FORWARDING}" == "1" ]]; then
-            log_info "IPv4 forwarding is already enabled"
-        else
-            log_info "Enabling IPv4 forwarding"
-            echo 1 > /proc/sys/net/ipv4/ip_forward
-        fi
+        enable_forwarding
     else
         log_info "IPv4 forwarding is not enabled by configuration"
-    fi
+        disable_forwarding
 
-    if [[ "${NETWORK_NAT:-false}" == "true" &&
-	      "${NETWORK_FORWARDING:-false}" != "true" ]]; then
-	die "NAT requires IPv4 forwarding to be enabled"
+        [[ "${NETWORK_NAT:-false}" != "true" ]] ||
+            die "NAT requires IPv4 forwarding to be enabled"
     fi
-
-    configure_nat
 
     log_info "DV-Gate network configuration applied"
 }

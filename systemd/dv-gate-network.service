@@ -1,6 +1,6 @@
 [Unit]
 Description=DV-Gate Network Configuration
-After=local-fs.target
+After=local-fs.target systemd-sysctl.service nftables.service
 
 [Service]
 Type=oneshot

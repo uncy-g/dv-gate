@@ -14,7 +14,7 @@ DV-Gate is implemented by the `dv-gate` component, built upon the common `dv-bas
 - **NAT:** Providing outbound internet connectivity to private infrastructure.
 - **DNS:** Local name resolution and integration with external DNS services.
 - **Bastion:** Controlled administrative access to infrastructure.
-- **Network connectivity:** Integration with private overlay networks such as Tailscale.
+- **Network connectivity:** Integration with private overlay networks such as Tailscale (planned; not supported in this version).
 
 ### DHCP
 
@@ -114,6 +114,43 @@ Live configuration is maintained in the installed component directory:
 `/opt/dv/dv-gate/etc/`
 
 The installer must not overwrite existing live configuration.
+
+### Forwarding and NAT
+
+Forwarding and NAT are configured in `network.conf`:
+
+| Setting | Purpose |
+|---|---|
+| `NETWORK_ENABLED` | Enables DV-Gate network management |
+| `NETWORK_FORWARDING` | Enables IPv4 forwarding and the forward filter |
+| `NETWORK_NAT` | Masquerades internal traffic leaving the external interface; requires `NETWORK_FORWARDING` |
+| `NETWORK_EXTERNAL_INTERFACE` | External interface, required for forwarding |
+| `NETWORK_INTERNAL_INTERFACES` | Bash array of internal interfaces, required for forwarding |
+
+Apply changes with:
+
+`systemctl restart dv-gate-network`
+
+Internal interfaces can open connections to the external interface and to each
+other. All other forwarded IPv4 traffic is dropped, including traffic for
+interfaces that are not listed.
+
+IPv4 forwarding is enabled by the service after the filter is loaded, and is
+not persisted through `sysctl.d`.
+
+Restarting or reloading `nftables.service` can flush the DV-Gate ruleset.
+Restart `dv-gate-network` afterwards.
+
+### AWS
+
+The EC2 source/destination check must be disabled on the DV-Gate instance (or
+on its network interfaces) for forwarding and NAT to work. Otherwise AWS drops
+traffic that is not addressed to or from the instance itself.
+
+### Tailscale
+
+Tailscale is not supported in this version. DV-Gate does not configure it, and
+the forward filter drops traffic routed to or from Tailscale interfaces.
 
 ## Platform
 

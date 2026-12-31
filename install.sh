@@ -87,7 +87,10 @@ install_systemd() {
         /etc/systemd/system/dv-gate-network.service
 
     systemctl daemon-reload
-    systemctl enable --now dv-gate-network.service
+    systemctl enable dv-gate-network.service
+
+    # The service remains active after running, so restart it to apply changes.
+    systemctl restart dv-gate-network.service
 
     log_info "DV-Gate network service enabled"
 }

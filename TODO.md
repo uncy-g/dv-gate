@@ -1,3 +1,4 @@
 - [ ] Define and implement the optional `dv-dhcp` component.
 - [ ] Define integration between `dv-dhcp`, DV-Gate networking and dnsmasq.
 - [ ] Support deployments where DHCP is provided by external infrastructure.
+- [ ] Add Tailscale support, including forward filter rules for its interfaces.
