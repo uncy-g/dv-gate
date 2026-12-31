@@ -151,11 +151,72 @@ It compares the running system with the configuration without changing
 anything, and exits non-zero if a check fails. It does not test traffic through
 the gateway, so also test connectivity from an internal machine.
 
+### DNS
+
+dnsmasq provides DNS to internal machines. Its settings are specific to each
+site and are kept in the live `dnsmasq.conf`.
+
+- **Upstream:** keep `no-resolv` and set the upstream explicitly with
+  `server=`. dnsmasq then ignores `/etc/resolv.conf`, so it cannot pick itself
+  up as its own upstream.
+- **Resolution loops:** the upstream must not forward queries back to DV-Gate.
+- **Interfaces:** dnsmasq listens only on the interfaces listed with
+  `interface=`. Never expose port 53 to the internet.
+- **DV-Gate's own lookups:** send general lookups directly to the upstream, and
+  only the local domain to dnsmasq. DV-Gate can then still resolve names, for
+  example to install packages, while dnsmasq is stopped.
+
 ### AWS
 
 The EC2 source/destination check must be disabled on the DV-Gate instance (or
 on its network interfaces) for forwarding and NAT to work. Otherwise AWS drops
 traffic that is not addressed to or from the instance itself.
+
+Point the default route of each internal subnet at DV-Gate's internal network
+interface. New outbound connections arriving on the external interface are
+dropped.
+
+DNS on AWS:
+
+- Use the VPC resolver as the dnsmasq upstream: the base address of the VPC's
+  primary CIDR plus two (`10.1.0.2` for `10.1.0.0/16`), or `169.254.169.253`.
+- Do not create a Route 53 Resolver rule that forwards to DV-Gate, as this
+  causes a resolution loop.
+- DHCP options apply to the whole VPC and cannot differ between subnets.
+  Listen on the internal interface and use its address as the only DNS server.
+  Clients may use a second server at any time, and would miss local names.
+- Other subnets can reach that address through the VPC's `local` route.
+  Security groups and network ACLs must allow UDP and TCP port 53 from client
+  subnets.
+- If external subnet hosts must not connect to the internal subnet, also listen
+  on the external interface and set DNS on those hosts individually.
+- DHCP options sets cannot be edited. Create a new set, attach it to the VPC,
+  and keep the previous set for rollback. Clients change over when they renew
+  their lease or reboot.
+
+### Physical deployments
+
+On physical servers, such as the home pod, dnsmasq is intended to provide DHCP
+instead of AWS. This is not supported yet: the installer rejects
+`DNS_DHCP_ENABLED=true`, and the work is tracked under `dv-dhcp` in `TODO.md`.
+
+Considerations for these deployments:
+
+- **DNS per subnet:** listen on both the external and internal interfaces. By
+  default, dnsmasq gives DHCP clients its own address on their subnet as their
+  DNS server, so each subnet can use a different address.
+- **DHCP interfaces:** remove `no-dhcp-interface` for each interface that
+  serves DHCP, and define a `dhcp-range` for each subnet.
+- **Default gateway:** dnsmasq also gives out its own address as the router by
+  default. This suits internal subnets. External subnet clients may need the
+  site router instead, set with `dhcp-option`.
+- **Competing DHCP servers:** a subnet should have only one DHCP service. Check
+  whether the site router already provides one.
+- **Upstream DNS:** the AWS resolver is not available. Use the site router or a
+  public resolver. If using the router, make sure it does not forward to
+  DV-Gate.
+- **Interface names:** these are likely to differ from AWS. Update both
+  `network.conf` and `dnsmasq.conf`.
 
 ### Tailscale
 
